@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {
   AuditLogEvent,
+  ActivityType,
   ChannelType,
   Client,
   EmbedBuilder,
@@ -19,6 +20,12 @@ const {
   joinVoiceChannel,
   VoiceConnectionStatus
 } = require("@discordjs/voice");
+
+const packageInfo = require("../package.json");
+
+const BOT_VERSION = packageInfo.version || "1.0.0";
+const BOT_CREDIT = "Created by VakoranV";
+const BOT_ACTIVITY = `Moderasyon | v${BOT_VERSION} | ${BOT_CREDIT}`;
 
 const config = {
   token: process.env.DISCORD_TOKEN,
@@ -290,6 +297,10 @@ const commands = [
 
 client.once(Events.ClientReady, async () => {
   console.log(`${client.user.tag} aktif.`);
+  client.user.setPresence({
+    status: "online",
+    activities: [{ name: BOT_ACTIVITY, type: ActivityType.Watching }]
+  });
   await registerCommands();
   await ensureVoiceConnection();
   setInterval(ensureVoiceConnection, 30_000).unref();
@@ -434,6 +445,7 @@ async function handleHelp(interaction) {
         value: "`/bot-durum`, `/ses-yenile`, `/kurulum`, `/help`"
       }
     )
+    .setFooter({ text: `v${BOT_VERSION} | ${BOT_CREDIT}` })
     .setTimestamp();
 
   await interaction.reply({ embeds: [embed], ephemeral: true });
@@ -738,6 +750,8 @@ async function handleStatus(interaction) {
       { name: "Log kanalı", value: `<#${config.adminLogChannelId}>`, inline: true },
       { name: "Yetkili sayısı", value: `${config.moderatorIds.length}`, inline: true },
       { name: "Toplam uyarı", value: `${warningsCount}`, inline: true },
+      { name: "Surum", value: `v${BOT_VERSION}`, inline: true },
+      { name: "Creator", value: BOT_CREDIT, inline: true },
       {
         name: "Anti-nuke",
         value: `${config.antiNukeWindowMs / 1000} sn içinde ${config.antiNukeBanLimit} ban / ${config.antiNukeKickLimit} kick`,
@@ -749,6 +763,7 @@ async function handleStatus(interaction) {
         inline: false
       }
     )
+    .setFooter({ text: BOT_ACTIVITY })
     .setTimestamp();
 
   await interaction.reply({ embeds: [embed], ephemeral: true });
