@@ -12,7 +12,9 @@
     "pm2:restart": "pm2 restart creep-manager",
     "pm2:stop": "pm2 stop creep-manager",
     "pm2:logs": "pm2 logs creep-manager",
-    "pm2:save": "pm2 save"
+    "pm2:save": "pm2 save",
+    "windows:restart": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-ScheduledTask -TaskName 'CREEP Manager Bot'\"",
+    "windows:logs": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tail-windows-logs.ps1"
   },
   "keywords": [
     "discord",

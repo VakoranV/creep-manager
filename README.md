@@ -12,6 +12,16 @@ npm start
 
 ## VDS Baslatma
 
+Windows VDS icin en kolay yol:
+
+```powershell
+Set-ExecutionPolicy Bypass -Scope Process -Force; iwr https://raw.githubusercontent.com/VakoranV/creep-manager/main/setup-windows-vds.ps1 -OutFile setup-windows-vds.ps1; .\setup-windows-vds.ps1
+```
+
+Windows detayli rehber: `INSTALL_WINDOWS_VDS.md`
+
+Linux VDS icin:
+
 ```bash
 git clone https://github.com/VakoranV/creep-manager.git
 cd creep-manager
@@ -25,7 +35,14 @@ npm run pm2:save
 pm2 startup
 ```
 
-Detayli VDS rehberi: `INSTALL_VDS.md`
+Linux detayli rehber: `INSTALL_VDS.md`
+
+Windows VDS loglari:
+
+```powershell
+cd C:\creep-manager
+npm run windows:logs
+```
 
 ## .env
 
