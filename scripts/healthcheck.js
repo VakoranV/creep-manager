@@ -37,6 +37,11 @@ if ((process.env.TOURNAMENT_CHANNEL_ID || "") && !/^\d+$/.test(process.env.TOURN
   hasError = true;
 }
 
+if ((process.env.VALORANT_LINK_CHANNEL_ID || "") && !/^\d+$/.test(process.env.VALORANT_LINK_CHANNEL_ID || "")) {
+  console.error("[HATA] VALORANT_LINK_CHANNEL_ID sadece Discord kanal ID olmali.");
+  hasError = true;
+}
+
 const moderatorIds = String(process.env.MODERATOR_IDS || "")
   .split(",")
   .map((item) => item.trim())

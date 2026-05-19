@@ -53,6 +53,7 @@ DISCORD_TOKEN=BOT_TOKENINI_BURAYA_YAZ
 VOICE_CHANNEL_ID=1482335863567290390
 ADMIN_LOG_CHANNEL_ID=1504547546725617935
 TOURNAMENT_CHANNEL_ID=1506265235701366804
+VALORANT_LINK_CHANNEL_ID=1506370869335953549
 MODERATOR_IDS=382572937187819523,1213669166922334228
 GUILD_ID=
 ```
@@ -71,6 +72,11 @@ Sadece `.env` icindeki `MODERATOR_IDS` listesinde olan kullanicilar botun modera
 - `/kurulum`
 - `/turnuva-ara`
 - `/site-analiz`
+- `/riot-bagla`
+- `/riot-rank`
+- `/riot-sil`
+- `/riot-guncelle`
+- `/riot-roller`
 - `/ban`
 - `/unban`
 - `/kick`
@@ -104,6 +110,9 @@ Sadece `.env` icindeki `MODERATOR_IDS` listesinde olan kullanicilar botun modera
 - VDS icin PM2 destegi
 - Internet sitesi analiz sistemi
 - Turkiye/online katilim sinyali olan turnuvalari otomatik bulup turnuva kanalina atma
+- Riot ID baglama sistemi
+- Valorant rankina gore otomatik rol verme
+- Bagli hesaplarin rank rollerini surekli guncelleme
 
 ## Turnuva Takip
 
@@ -135,6 +144,53 @@ Tek bir siteyi analiz etmek icin:
 
 ```text
 /site-analiz url:https://ornek-site.com
+```
+
+## Valorant Rank Rol Sistemi
+
+Uyeler Riot hesabini su kanalda baglar:
+
+```env
+VALORANT_LINK_CHANNEL_ID=1506370869335953549
+```
+
+Kullanim:
+
+```text
+/riot-bagla riot_id:Oyuncu#TR1
+/riot-rank
+/riot-sil
+```
+
+Bot ranki HenrikDev Valorant API uzerinden okur, sonra sunucudaki rank ailesi rolunu verir:
+
+- Radiant
+- Immortal
+- Yucelik
+- Elmas
+- Platin
+- Altin
+- Gumus
+- Bronz
+- Demir
+
+Rol isimleri bu sekildeyse ID atmana gerek yok. Bot rol isimlerinden otomatik eslestirir. Rol isimleri farkliysa `.env` icine ID map yazabilirsin:
+
+```env
+VALORANT_RANK_ROLE_IDS=demir=ROL_ID|bronz=ROL_ID|gumus=ROL_ID|altin=ROL_ID|platin=ROL_ID|elmas=ROL_ID|yucelik=ROL_ID|immortal=ROL_ID|radiant=ROL_ID
+```
+
+Ranklar otomatik guncellenir:
+
+```env
+VALORANT_CHECK_INTERVAL_MINUTES=30
+```
+
+Yetkili komutlari:
+
+```text
+/riot-guncelle
+/riot-roller
 ```
 
 ## Discord Izinleri
