@@ -1,7 +1,9 @@
 require("dotenv").config();
 
 const fs = require("node:fs");
+const crypto = require("node:crypto");
 const path = require("node:path");
+const cheerio = require("cheerio");
 const {
   AuditLogEvent,
   ActivityType,
@@ -26,6 +28,66 @@ const packageInfo = require("../package.json");
 const BOT_VERSION = packageInfo.version || "1.0.0";
 const BOT_CREDIT = "Created by VakoranV";
 const BOT_ACTIVITY = `Moderasyon | v${BOT_VERSION} | ${BOT_CREDIT}`;
+const DEFAULT_TOURNAMENT_CHANNEL_ID = "1506265235701366804";
+const DEFAULT_TOURNAMENT_SOURCES = [
+  "https://btcturkgamefest.com/",
+  "https://tr.egamersworld.com/events/region/tr",
+  "https://tesfed.org.tr/",
+  "https://istanbulan.gg/",
+  "https://gameon.com.tr/espor/",
+  "https://www.astellaespor.com.tr/"
+];
+const TOURNAMENT_KEYWORDS = [
+  "turnuva",
+  "tournament",
+  "espor",
+  "esports",
+  "valorant",
+  "cs2",
+  "counter-strike",
+  "pubg",
+  "league of legends",
+  "wild rift",
+  "mobile legends",
+  "efootball",
+  "qualifier",
+  "eleme",
+  "kupa",
+  "cup",
+  "league"
+];
+const TURKEY_KEYWORDS = [
+  "turkiye",
+  "turkey",
+  "turkish",
+  "istanbul",
+  "ankara",
+  "izmir",
+  "bursa",
+  "antalya",
+  "online",
+  "cevrimici",
+  "tuerkiye",
+  "türkiye"
+];
+const JOIN_KEYWORDS = [
+  "kayit",
+  "kayıt",
+  "basvuru",
+  "başvuru",
+  "katilim",
+  "katılım",
+  "katil",
+  "katıl",
+  "register",
+  "registration",
+  "sign up",
+  "apply",
+  "open qualifier",
+  "acik eleme",
+  "açık eleme",
+  "free entry"
+];
 
 const config = {
   token: process.env.DISCORD_TOKEN,
@@ -39,7 +101,12 @@ const config = {
   antiNukeDeleteLimit: Number(process.env.ANTI_NUKE_DELETE_LIMIT || 4),
   spamWindowMs: Number(process.env.SPAM_WINDOW_MS || 60_000),
   spamMessageLimit: Number(process.env.SPAM_MESSAGE_LIMIT || 10),
-  spamTimeoutMinutes: Number(process.env.SPAM_TIMEOUT_MINUTES || 15)
+  spamTimeoutMinutes: Number(process.env.SPAM_TIMEOUT_MINUTES || 15),
+  tournamentChannelId: process.env.TOURNAMENT_CHANNEL_ID || DEFAULT_TOURNAMENT_CHANNEL_ID,
+  tournamentSources: parseList(process.env.TOURNAMENT_SOURCES, DEFAULT_TOURNAMENT_SOURCES),
+  tournamentCheckIntervalMinutes: Number(process.env.TOURNAMENT_CHECK_INTERVAL_MINUTES || 360),
+  tournamentMaxPostsPerScan: Number(process.env.TOURNAMENT_MAX_POSTS_PER_SCAN || 5),
+  tournamentMaxLinksPerSource: Number(process.env.TOURNAMENT_MAX_LINKS_PER_SOURCE || 5)
 };
 
 if (!config.token) {
@@ -291,6 +358,23 @@ const commands = [
     .setDescription("VDS kurulum ve çalıştırma yardımını gösterir."),
 
   new SlashCommandBuilder()
+    .setName("turnuva-ara")
+    .setDescription("Turkiye'den katilabilecegimiz turnuvalari arar.")
+    .addBooleanOption((option) =>
+      option
+        .setName("kanala_gonder")
+        .setDescription("Bulunan yeni turnuvalar kanala atilsin mi?")
+        .setRequired(false)
+    ),
+
+  new SlashCommandBuilder()
+    .setName("site-analiz")
+    .setDescription("Bir internet sitesini turnuva/katilim sinyalleri icin analiz eder.")
+    .addStringOption((option) =>
+      option.setName("url").setDescription("Analiz edilecek site linki").setRequired(true)
+    ),
+
+  new SlashCommandBuilder()
     .setName("ses-yenile")
     .setDescription("Botun sabit ses kanalına yeniden bağlanmasını sağlar.")
 ].map((command) => command.toJSON());
@@ -303,6 +387,7 @@ client.once(Events.ClientReady, async () => {
   });
   await registerCommands();
   await ensureVoiceConnection();
+  scheduleTournamentWatcher();
   setInterval(ensureVoiceConnection, 30_000).unref();
   await logToAdmin(null, "Bot aktif", `${client.user.tag} çalışıyor ve koruma sistemi açık.`);
 });
@@ -415,6 +500,10 @@ async function handleCommand(interaction) {
       return handleStatus(interaction);
     case "kurulum":
       return handleSetupHelp(interaction);
+    case "turnuva-ara":
+      return handleTournamentSearch(interaction);
+    case "site-analiz":
+      return handleSiteAnalyze(interaction);
     case "ses-yenile":
       return handleVoiceRefresh(interaction);
     default:
@@ -443,6 +532,10 @@ async function handleHelp(interaction) {
       {
         name: "Bot",
         value: "`/bot-durum`, `/ses-yenile`, `/kurulum`, `/help`"
+      },
+      {
+        name: "Turnuva",
+        value: "`/turnuva-ara`, `/site-analiz`"
       }
     )
     .setFooter({ text: `v${BOT_VERSION} | ${BOT_CREDIT}` })
@@ -478,6 +571,50 @@ async function handleSetupHelp(interaction) {
     .setTimestamp();
 
   await interaction.reply({ embeds: [embed], ephemeral: true });
+}
+
+async function handleTournamentSearch(interaction) {
+  const shouldPost = interaction.options.getBoolean("kanala_gonder") ?? true;
+  await interaction.deferReply({ ephemeral: true });
+
+  const scan = await scanTournamentSources();
+  let posted = 0;
+
+  if (shouldPost) {
+    posted = await postTournamentCandidates(scan.candidates, {
+      source: `manual:${interaction.user.id}`,
+      force: false
+    });
+  }
+
+  const lines = [
+    `Kaynak tarandi: ${scan.checkedUrls}`,
+    `Aday turnuva: ${scan.candidates.length}`,
+    `Kanala atilan yeni turnuva: ${posted}`,
+    `Kanal: <#${config.tournamentChannelId}>`
+  ];
+
+  if (scan.errors.length > 0) {
+    lines.push(`Hata alan kaynak: ${scan.errors.length}`);
+  }
+
+  const preview = scan.candidates
+    .slice(0, 5)
+    .map((candidate, index) => `${index + 1}. ${candidate.title} - ${candidate.url}`)
+    .join("\n");
+
+  await interaction.editReply({
+    content: `${lines.join("\n")}${preview ? `\n\nIlk sonuclar:\n${preview.slice(0, 1500)}` : ""}`
+  });
+}
+
+async function handleSiteAnalyze(interaction) {
+  const url = interaction.options.getString("url", true);
+  await interaction.deferReply({ ephemeral: true });
+
+  const analysis = await analyzeWebsite(url, { collectLinks: true });
+  const embed = buildSiteAnalysisEmbed(analysis);
+  await interaction.editReply({ embeds: [embed] });
 }
 
 async function handleBan(interaction) {
@@ -752,6 +889,8 @@ async function handleStatus(interaction) {
       { name: "Toplam uyarı", value: `${warningsCount}`, inline: true },
       { name: "Surum", value: `v${BOT_VERSION}`, inline: true },
       { name: "Creator", value: BOT_CREDIT, inline: true },
+      { name: "Turnuva kanali", value: `<#${config.tournamentChannelId}>`, inline: true },
+      { name: "Turnuva kaynaklari", value: `${config.tournamentSources.length}`, inline: true },
       {
         name: "Anti-nuke",
         value: `${config.antiNukeWindowMs / 1000} sn içinde ${config.antiNukeBanLimit} ban / ${config.antiNukeKickLimit} kick`,
@@ -1046,6 +1185,404 @@ async function sendLog(guild, payload) {
   });
 }
 
+function scheduleTournamentWatcher() {
+  const intervalMs = Math.max(config.tournamentCheckIntervalMinutes, 15) * 60_000;
+
+  const firstRun = setTimeout(async () => {
+    await runTournamentWatcher("startup");
+  }, 20_000);
+  firstRun.unref();
+
+  const interval = setInterval(async () => {
+    await runTournamentWatcher("interval");
+  }, intervalMs);
+  interval.unref();
+}
+
+async function runTournamentWatcher(source) {
+  try {
+    const scan = await scanTournamentSources();
+    const posted = await postTournamentCandidates(scan.candidates, { source, force: false });
+
+    if (posted > 0 || scan.errors.length > 0) {
+      await logToAdmin(
+        null,
+        "Turnuva tarama",
+        `Kaynak: ${source}\nTaranan: ${scan.checkedUrls}\nAday: ${scan.candidates.length}\nAtılan: ${posted}\nHata: ${scan.errors.length}`
+      );
+    }
+  } catch (error) {
+    console.error("Turnuva tarama hatasi:", error);
+    await logToAdmin(null, "Turnuva tarama hatasi", error.message);
+  }
+}
+
+async function scanTournamentSources() {
+  const checked = new Set();
+  const analyses = [];
+  const errors = [];
+
+  for (const sourceUrl of config.tournamentSources) {
+    const sourceAnalysis = await analyzeAndStore(sourceUrl);
+    if (!sourceAnalysis) continue;
+
+    const linkLimit = Math.max(config.tournamentMaxLinksPerSource, 0);
+    for (const link of sourceAnalysis.links.slice(0, linkLimit)) {
+      await analyzeAndStore(link.url);
+    }
+  }
+
+  const candidates = dedupeTournamentCandidates(
+    analyses
+      .filter((analysis) => analysis.isCandidate)
+      .sort((left, right) => right.score - left.score)
+  );
+
+  const tournamentDb = getTournamentDb();
+  tournamentDb.lastScanAt = new Date().toISOString();
+  tournamentDb.lastCandidateCount = candidates.length;
+  saveDatabase();
+
+  return {
+    candidates,
+    errors,
+    checkedUrls: checked.size
+  };
+
+  async function analyzeAndStore(rawUrl) {
+    let url = String(rawUrl || "");
+
+    try {
+      url = normalizeUrl(rawUrl);
+      if (checked.has(url)) return null;
+      checked.add(url);
+
+      const analysis = await analyzeWebsite(url, { collectLinks: true });
+      analyses.push(analysis);
+      return analysis;
+    } catch (error) {
+      errors.push({ url, error: error.message });
+      return null;
+    }
+  }
+}
+
+async function analyzeWebsite(rawUrl, options = {}) {
+  const url = normalizeUrl(rawUrl);
+  const html = await fetchUrlText(url);
+  const $ = cheerio.load(html);
+
+  $("script, style, noscript, svg").remove();
+
+  const title = normalizeWhitespace(
+    $("title").first().text() ||
+      $('meta[property="og:title"]').attr("content") ||
+      new URL(url).hostname
+  );
+  const description = normalizeWhitespace(
+    $('meta[name="description"]').attr("content") ||
+      $('meta[property="og:description"]').attr("content") ||
+      ""
+  );
+  const bodyText = normalizeWhitespace($("body").text()).slice(0, 80_000);
+  const links = options.collectLinks ? extractTournamentLinks($, url) : [];
+  const scoring = scoreTournamentAnalysis({ url, title, description, bodyText });
+
+  return {
+    url,
+    title: title || new URL(url).hostname,
+    description,
+    bodyText,
+    links,
+    score: scoring.score,
+    reasons: scoring.reasons,
+    isCandidate: scoring.isCandidate,
+    snippets: extractTournamentSnippets(bodyText)
+  };
+}
+
+async function fetchUrlText(url) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+
+  try {
+    const response = await fetch(url, {
+      redirect: "follow",
+      signal: controller.signal,
+      headers: {
+        "user-agent": "CREEP-Manager-Tournament-Watcher/1.1 (+https://github.com/VakoranV/creep-manager)",
+        accept: "text/html,application/xhtml+xml,application/xml,text/plain;q=0.9,*/*;q=0.8"
+      }
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const contentType = response.headers.get("content-type") || "";
+    if (
+      contentType &&
+      !contentType.includes("text") &&
+      !contentType.includes("html") &&
+      !contentType.includes("xml")
+    ) {
+      throw new Error(`Desteklenmeyen icerik tipi: ${contentType}`);
+    }
+
+    return await response.text();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function scoreTournamentAnalysis({ url, title, description, bodyText }) {
+  const currentYear = new Date().getFullYear();
+  const corpus = normalizeForSearch(`${url} ${title} ${description} ${bodyText}`);
+  const tournamentMatches = countKeywordMatches(corpus, TOURNAMENT_KEYWORDS);
+  const turkeyMatches = countKeywordMatches(corpus, TURKEY_KEYWORDS);
+  const joinMatches = countKeywordMatches(corpus, JOIN_KEYWORDS);
+  const years = [...corpus.matchAll(/\b20\d{2}\b/g)].map((match) => Number(match[0]));
+  const hasFutureYear = years.some((year) => year >= currentYear);
+  const onlyOldYears = years.length > 0 && Math.max(...years) < currentYear;
+  const hasCalendarSignal = matchesAnyKeyword(corpus, ["takvim", "calendar", "program", "event", "events"]);
+
+  let score = 0;
+  score += Math.min(tournamentMatches, 6) * 2;
+  score += Math.min(turkeyMatches, 5) * 2;
+  score += Math.min(joinMatches, 5) * 3;
+  if (hasFutureYear) score += 3;
+  if (hasCalendarSignal) score += 2;
+  if (onlyOldYears) score -= 8;
+
+  const reasons = [];
+  if (tournamentMatches > 0) reasons.push("turnuva/espor kelimeleri bulundu");
+  if (turkeyMatches > 0) reasons.push("Turkiye veya online katilim sinyali var");
+  if (joinMatches > 0) reasons.push("kayit/katilim sinyali var");
+  if (hasFutureYear) reasons.push(`${currentYear}+ tarih sinyali var`);
+  if (hasCalendarSignal) reasons.push("takvim/program sinyali var");
+  if (onlyOldYears) reasons.push("eski tarih agirlikli olabilir");
+
+  return {
+    score,
+    reasons,
+    isCandidate:
+      score >= 7 &&
+      tournamentMatches > 0 &&
+      turkeyMatches > 0 &&
+      !onlyOldYears &&
+      (joinMatches > 0 || hasFutureYear || hasCalendarSignal)
+  };
+}
+
+function extractTournamentLinks($, pageUrl) {
+  const links = [];
+  const seen = new Set();
+
+  $("a[href]").each((_, element) => {
+    const text = normalizeWhitespace($(element).text()).slice(0, 160);
+    const href = $(element).attr("href");
+    const url = resolveUrl(href, pageUrl);
+    if (!url || seen.has(url)) return;
+
+    const haystack = normalizeForSearch(`${text} ${url}`);
+    const hasSignal =
+      matchesAnyKeyword(haystack, TOURNAMENT_KEYWORDS) ||
+      matchesAnyKeyword(haystack, JOIN_KEYWORDS) ||
+      matchesAnyKeyword(haystack, ["event", "events", "takvim", "program"]);
+
+    if (!hasSignal) return;
+
+    seen.add(url);
+    links.push({
+      url,
+      text: text || url,
+      score: countKeywordMatches(haystack, TOURNAMENT_KEYWORDS) + countKeywordMatches(haystack, JOIN_KEYWORDS)
+    });
+  });
+
+  return links.sort((left, right) => right.score - left.score).slice(0, 20);
+}
+
+function extractTournamentSnippets(text) {
+  const sentences = text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((line) => normalizeWhitespace(line))
+    .filter((line) => line.length > 40 && line.length < 500);
+
+  const scored = sentences
+    .map((sentence) => {
+      const normalized = normalizeForSearch(sentence);
+      const score =
+        countKeywordMatches(normalized, TOURNAMENT_KEYWORDS) +
+        countKeywordMatches(normalized, TURKEY_KEYWORDS) +
+        countKeywordMatches(normalized, JOIN_KEYWORDS) * 2;
+      return { sentence, score };
+    })
+    .filter((item) => item.score > 0)
+    .sort((left, right) => right.score - left.score);
+
+  return scored.slice(0, 3).map((item) => item.sentence);
+}
+
+async function postTournamentCandidates(candidates, options = {}) {
+  if (!config.tournamentChannelId) return 0;
+
+  const channel = await client.channels.fetch(config.tournamentChannelId).catch(() => null);
+  if (!channel || !channel.isTextBased()) {
+    throw new Error(`Turnuva kanali bulunamadi: ${config.tournamentChannelId}`);
+  }
+
+  const tournamentDb = getTournamentDb();
+  let posted = 0;
+
+  for (const candidate of candidates.slice(0, config.tournamentMaxPostsPerScan)) {
+    const id = tournamentCandidateId(candidate);
+    if (!options.force && tournamentDb.posted[id]) continue;
+
+    await channel.send({ embeds: [buildTournamentEmbed(candidate)] });
+    tournamentDb.posted[id] = {
+      title: candidate.title,
+      url: candidate.url,
+      postedAt: new Date().toISOString(),
+      source: options.source || "auto"
+    };
+    posted += 1;
+  }
+
+  if (posted > 0) saveDatabase();
+  return posted;
+}
+
+function buildTournamentEmbed(candidate) {
+  const snippets = candidate.snippets.length > 0
+    ? candidate.snippets.join("\n\n")
+    : candidate.description || "Bu kaynakta Turkiye/online katilim icin turnuva sinyali bulundu.";
+
+  return new EmbedBuilder()
+    .setColor(0x57f287)
+    .setTitle(truncate(candidate.title || "Turnuva firsati", 250))
+    .setURL(candidate.url)
+    .setDescription(truncate(snippets, 900))
+    .addFields(
+      { name: "Kaynak", value: truncate(new URL(candidate.url).hostname, 1024), inline: true },
+      { name: "Analiz skoru", value: `${candidate.score}`, inline: true },
+      {
+        name: "Neden bulundu?",
+        value: truncate(candidate.reasons.join(", ") || "Turnuva sinyali var", 1024),
+        inline: false
+      },
+      { name: "Link", value: candidate.url, inline: false }
+    )
+    .setFooter({ text: `Turnuva takip | v${BOT_VERSION} | ${BOT_CREDIT}` })
+    .setTimestamp();
+}
+
+function buildSiteAnalysisEmbed(analysis) {
+  const snippets = analysis.snippets.length > 0
+    ? analysis.snippets.join("\n\n")
+    : analysis.description || "Bu sitede net turnuva parcasi bulunamadi.";
+  const topLinks = analysis.links
+    .slice(0, 5)
+    .map((link, index) => `${index + 1}. ${link.text}: ${link.url}`)
+    .join("\n");
+
+  const embed = new EmbedBuilder()
+    .setColor(analysis.isCandidate ? 0x57f287 : 0xffc857)
+    .setTitle(truncate(`Site analiz: ${analysis.title}`, 250))
+    .setURL(analysis.url)
+    .setDescription(truncate(snippets, 900))
+    .addFields(
+      { name: "Sonuc", value: analysis.isCandidate ? "Turnuva adayi" : "Zayif sinyal", inline: true },
+      { name: "Skor", value: `${analysis.score}`, inline: true },
+      {
+        name: "Neden",
+        value: truncate(analysis.reasons.join(", ") || "Belirgin sinyal yok", 1024),
+        inline: false
+      }
+    )
+    .setFooter({ text: `Site analiz | v${BOT_VERSION} | ${BOT_CREDIT}` })
+    .setTimestamp();
+
+  if (topLinks) {
+    embed.addFields({ name: "Ilgili linkler", value: truncate(topLinks, 1024), inline: false });
+  }
+
+  return embed;
+}
+
+function getTournamentDb() {
+  db.tournaments ||= { posted: {}, lastScanAt: null, lastCandidateCount: 0 };
+  db.tournaments.posted ||= {};
+  return db.tournaments;
+}
+
+function dedupeTournamentCandidates(candidates) {
+  const byUrl = new Map();
+
+  for (const candidate of candidates) {
+    const key = normalizeUrl(candidate.url).toLowerCase();
+    const existing = byUrl.get(key);
+    if (!existing || candidate.score > existing.score) {
+      byUrl.set(key, candidate);
+    }
+  }
+
+  return [...byUrl.values()];
+}
+
+function tournamentCandidateId(candidate) {
+  return crypto
+    .createHash("sha1")
+    .update(`${normalizeUrl(candidate.url)}|${candidate.title}`)
+    .digest("hex");
+}
+
+function normalizeUrl(rawUrl) {
+  const parsed = new URL(String(rawUrl).trim());
+  if (!["http:", "https:"].includes(parsed.protocol)) {
+    throw new Error("Sadece http/https linkleri desteklenir.");
+  }
+  parsed.hash = "";
+  return parsed.toString();
+}
+
+function resolveUrl(href, pageUrl) {
+  if (!href) return null;
+
+  try {
+    return normalizeUrl(new URL(href, pageUrl).toString());
+  } catch {
+    return null;
+  }
+}
+
+function matchesAnyKeyword(text, keywords) {
+  return keywords.some((keyword) => text.includes(normalizeForSearch(keyword)));
+}
+
+function countKeywordMatches(text, keywords) {
+  return keywords.reduce((total, keyword) => {
+    return total + (text.includes(normalizeForSearch(keyword)) ? 1 : 0);
+  }, 0);
+}
+
+function normalizeForSearch(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function normalizeWhitespace(value) {
+  return String(value || "").replace(/\s+/g, " ").trim();
+}
+
+function truncate(value, maxLength) {
+  const text = String(value || "");
+  if (text.length <= maxLength) return text;
+  return `${text.slice(0, Math.max(maxLength - 3, 0))}...`;
+}
+
 async function safeReply(interaction, content) {
   const payload = { content, ephemeral: true };
   if (interaction.deferred || interaction.replied) {
@@ -1113,6 +1650,15 @@ function loadDatabase() {
 function saveDatabase() {
   if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(dbPath, JSON.stringify(db, null, 2));
+}
+
+function parseList(value, fallback = []) {
+  const parsed = String(value || "")
+    .split(/[\n,|]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  return parsed.length > 0 ? parsed : fallback;
 }
 
 function parseCsv(value) {

@@ -52,6 +52,7 @@ Gercek token sadece `.env` icinde durmali. `.env` GitHub'a atilmaz.
 DISCORD_TOKEN=BOT_TOKENINI_BURAYA_YAZ
 VOICE_CHANNEL_ID=1482335863567290390
 ADMIN_LOG_CHANNEL_ID=1504547546725617935
+TOURNAMENT_CHANNEL_ID=1506265235701366804
 MODERATOR_IDS=382572937187819523,1213669166922334228
 GUILD_ID=
 ```
@@ -68,6 +69,8 @@ Sadece `.env` icindeki `MODERATOR_IDS` listesinde olan kullanicilar botun modera
 - `/yardim`
 - `/help`
 - `/kurulum`
+- `/turnuva-ara`
+- `/site-analiz`
 - `/ban`
 - `/unban`
 - `/kick`
@@ -99,6 +102,40 @@ Sadece `.env` icindeki `MODERATOR_IDS` listesinde olan kullanicilar botun modera
 - 1 dakikada 5 ban veya 5 kick yapan hesaba otomatik koruma
 - Kanal / rol silme gibi riskli islemlerde otomatik koruma
 - VDS icin PM2 destegi
+- Internet sitesi analiz sistemi
+- Turkiye/online katilim sinyali olan turnuvalari otomatik bulup turnuva kanalina atma
+
+## Turnuva Takip
+
+Bot varsayilan olarak su kanala turnuva firsatlarini atar:
+
+```env
+TOURNAMENT_CHANNEL_ID=1506265235701366804
+```
+
+Varsayilan kaynaklari degistirmek istersen `.env` icinde `TOURNAMENT_SOURCES` satirini `|` ile ayirarak yazabilirsin:
+
+```env
+TOURNAMENT_SOURCES=https://site1.com/|https://site2.com/
+```
+
+Tarama araligi:
+
+```env
+TOURNAMENT_CHECK_INTERVAL_MINUTES=360
+```
+
+Manuel arama icin Discord'da:
+
+```text
+/turnuva-ara
+```
+
+Tek bir siteyi analiz etmek icin:
+
+```text
+/site-analiz url:https://ornek-site.com
+```
 
 ## Discord Izinleri
 

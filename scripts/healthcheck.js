@@ -32,6 +32,11 @@ if (!/^\d+$/.test(process.env.ADMIN_LOG_CHANNEL_ID || "")) {
   hasError = true;
 }
 
+if ((process.env.TOURNAMENT_CHANNEL_ID || "") && !/^\d+$/.test(process.env.TOURNAMENT_CHANNEL_ID || "")) {
+  console.error("[HATA] TOURNAMENT_CHANNEL_ID sadece Discord kanal ID olmali.");
+  hasError = true;
+}
+
 const moderatorIds = String(process.env.MODERATOR_IDS || "")
   .split(",")
   .map((item) => item.trim())
