@@ -72,7 +72,7 @@ Sadece `.env` icindeki `MODERATOR_IDS` listesinde olan kullanicilar botun modera
 - `/kurulum`
 - `/turnuva-ara`
 - `/site-analiz`
-- `/riot-bagla`
+- `/riot-panel`
 - `/riot-rank`
 - `/riot-sil`
 - `/riot-guncelle`
@@ -157,12 +157,35 @@ VALORANT_LINK_CHANNEL_ID=1506370869335953549
 Kullanim:
 
 ```text
-/riot-bagla riot_id:Oyuncu#TR1
 /riot-rank
 /riot-sil
 ```
 
-Bot ranki HenrikDev Valorant API uzerinden okur, sonra sunucudaki rank ailesi rolunu verir:
+Baglama komutla Riot ID yazdirarak yapilmaz. Bot `1506370869335953549` kanalina butonlu panel gonderir. Uye butona basar, Riot'un resmi giris sayfasina gider ve giristen sonra bot rank rolunu otomatik verir.
+
+Riot OAuth icin `.env` ayarlari:
+
+```env
+LINK_SERVER_PORT=3000
+RIOT_RSO_CLIENT_ID=
+RIOT_RSO_CLIENT_SECRET=
+RIOT_RSO_REDIRECT_URI=http://SUNUCU_IP:3000/riot/callback
+RIOT_ACCOUNT_REGION=europe
+```
+
+Riot Developer Portal'da redirect URI ayni olmalidir:
+
+```text
+http://SUNUCU_IP:3000/riot/callback
+```
+
+Windows VDS'te callback portunu ac:
+
+```powershell
+New-NetFirewallRule -DisplayName "CREEP Riot Callback 3000" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 3000
+```
+
+Bot ranki Riot girisiyle gelen PUUID ve HenrikDev Valorant API uzerinden okur, sonra sunucudaki rank ailesi rolunu verir:
 
 - Radiant
 - Immortal

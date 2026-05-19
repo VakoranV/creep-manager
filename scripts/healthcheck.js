@@ -42,6 +42,11 @@ if ((process.env.VALORANT_LINK_CHANNEL_ID || "") && !/^\d+$/.test(process.env.VA
   hasError = true;
 }
 
+if ((process.env.RIOT_RSO_REDIRECT_URI || "") && !/^https?:\/\//.test(process.env.RIOT_RSO_REDIRECT_URI)) {
+  console.error("[HATA] RIOT_RSO_REDIRECT_URI http:// veya https:// ile baslamali.");
+  hasError = true;
+}
+
 const moderatorIds = String(process.env.MODERATOR_IDS || "")
   .split(",")
   .map((item) => item.trim())
