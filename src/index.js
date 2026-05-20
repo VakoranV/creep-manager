@@ -33,8 +33,10 @@ const {
 const packageInfo = require("../package.json");
 
 const BOT_VERSION = packageInfo.version || "1.0.0";
+const BOT_PUBLIC_VERSION = "Version 2";
 const BOT_CREDIT = "Created by VakoranV";
-const BOT_ACTIVITY = `Moderasyon | v${BOT_VERSION} | ${BOT_CREDIT}`;
+const BOT_ACTIVITY = `Moderasyon | ${BOT_PUBLIC_VERSION} | ${BOT_CREDIT}`;
+const DEFAULT_ADMIN_LOG_CHANNEL_ID = "1504565309338812677";
 const DEFAULT_TOURNAMENT_CHANNEL_ID = "1506265235701366804";
 const DEFAULT_VALORANT_LINK_CHANNEL_ID = "1506370869335953549";
 const DEFAULT_MODERATOR_IDS = [
@@ -173,7 +175,7 @@ const VALORANT_RANK_FAMILIES = [
 const config = {
   token: process.env.DISCORD_TOKEN,
   voiceChannelId: process.env.VOICE_CHANNEL_ID,
-  adminLogChannelId: process.env.ADMIN_LOG_CHANNEL_ID,
+  adminLogChannelId: process.env.ADMIN_LOG_CHANNEL_ID || DEFAULT_ADMIN_LOG_CHANNEL_ID,
   guildId: process.env.GUILD_ID || null,
   moderatorIds: uniqueStrings([...DEFAULT_MODERATOR_IDS, ...parseCsv(process.env.MODERATOR_IDS)]),
   antiNukeWindowMs: Number(process.env.ANTI_NUKE_WINDOW_MS || 60_000),
@@ -233,6 +235,8 @@ const actionBuckets = new Map();
 const spamBuckets = new Map();
 let voiceReconnectTimer = null;
 let linkServer = null;
+let lastVoiceErrorMessage = "";
+let lastVoiceLogAt = 0;
 
 const commands = [
   new SlashCommandBuilder()
@@ -575,7 +579,11 @@ client.once(Events.ClientReady, async () => {
   scheduleTournamentWatcher();
   scheduleValorantRankWatcher();
   setInterval(ensureVoiceConnection, 30_000).unref();
-  await logToAdmin(null, "Bot aktif", `${client.user.tag} çalışıyor ve koruma sistemi açık.`);
+  await logToAdmin(
+    null,
+    "Bot aktif",
+    `${client.user.tag} çalışıyor.\nSürüm: ${BOT_PUBLIC_VERSION} (${BOT_VERSION})\nLog kanalı: ${config.adminLogChannelId}\nSes kanalı: ${config.voiceChannelId}`
+  );
 });
 
 client.on("interactionCreate", async (interaction) => {
@@ -642,6 +650,7 @@ client.on("interactionCreate", async (interaction) => {
 client.on("messageCreate", async (message) => {
   if (!message.guild || message.author.bot) return;
   if (await handleTextFallbackCommand(message)) return;
+  if (await handleDebugTextCommand(message)) return;
   await watchSpam(message);
 });
 
@@ -1318,7 +1327,7 @@ async function handleStatus(interaction) {
       { name: "Log kanalı", value: `<#${config.adminLogChannelId}>`, inline: true },
       { name: "Yetkili sayısı", value: `${config.moderatorIds.length}`, inline: true },
       { name: "Toplam uyarı", value: `${warningsCount}`, inline: true },
-      { name: "Surum", value: `v${BOT_VERSION}`, inline: true },
+      { name: "Surum", value: `${BOT_PUBLIC_VERSION} (${BOT_VERSION})`, inline: true },
       { name: "Creator", value: BOT_CREDIT, inline: true },
       { name: "Turnuva kanali", value: `<#${config.tournamentChannelId}>`, inline: true },
       { name: "Turnuva kaynaklari", value: `${config.tournamentSources.length}`, inline: true },
@@ -1379,15 +1388,20 @@ async function registerCommands() {
 
 async function ensureVoiceConnection() {
   if (voiceReconnectTimer) return;
+  let logGuild = null;
 
   try {
     const channel = await client.channels.fetch(config.voiceChannelId);
     if (!channel || ![ChannelType.GuildVoice, ChannelType.GuildStageVoice].includes(channel.type)) {
       throw new Error("VOICE_CHANNEL_ID bir ses kanalı değil.");
     }
+    logGuild = channel.guild;
 
     const existing = getVoiceConnection(channel.guild.id);
-    if (existing && existing.state.status !== VoiceConnectionStatus.Destroyed) return;
+    if (existing?.state.status === VoiceConnectionStatus.Ready) return;
+    if (existing) {
+      existing.destroy();
+    }
 
     const connection = joinVoiceChannel({
       channelId: channel.id,
@@ -1398,6 +1412,7 @@ async function ensureVoiceConnection() {
     });
 
     connection.on(VoiceConnectionStatus.Disconnected, async () => {
+      console.error("Ses bağlantısı koptu, yeniden bağlanma denenecek.");
       try {
         await Promise.race([
           entersState(connection, VoiceConnectionStatus.Signalling, 5_000),
@@ -1409,12 +1424,38 @@ async function ensureVoiceConnection() {
       }
     });
 
+    connection.on(VoiceConnectionStatus.Destroyed, () => {
+      scheduleVoiceReconnect();
+    });
+
     await entersState(connection, VoiceConnectionStatus.Ready, 30_000);
+    lastVoiceErrorMessage = "";
     console.log(`Ses kanalına bağlandı: ${channel.name}`);
+    await sendLog(channel.guild, {
+      title: "Ses bağlantısı aktif",
+      description: `Bot <#${channel.id}> kanalına bağlandı.`,
+      color: 0x57f287
+    });
   } catch (error) {
     console.error("Ses bağlantısı kurulamadı:", error.message);
+    if (logGuild) {
+      await logVoiceProblem(logGuild, error.message);
+    }
     scheduleVoiceReconnect();
   }
+}
+
+async function logVoiceProblem(guild, message) {
+  const now = Date.now();
+  if (message === lastVoiceErrorMessage && now - lastVoiceLogAt < 5 * 60_000) return;
+
+  lastVoiceErrorMessage = message;
+  lastVoiceLogAt = now;
+  await sendLog(guild, {
+    title: "Ses bağlantısı kurulamadı",
+    description: `${message}\nSes kanalı: <#${config.voiceChannelId}>\nBot rolüne kanalı görme ve bağlanma izni ver. Bot sesten düşerse otomatik tekrar deneyecek.`,
+    color: 0xff5c5c
+  });
 }
 
 function scheduleVoiceReconnect() {
@@ -1609,7 +1650,10 @@ async function sendLog(guild, payload) {
   if (!guild) return;
 
   const channel = await guild.channels.fetch(config.adminLogChannelId).catch(() => null);
-  if (!channel || !channel.isTextBased()) return;
+  if (!channel || !channel.isTextBased()) {
+    console.error(`Log kanalı bulunamadı veya yazı kanalı değil: ${config.adminLogChannelId}`);
+    return;
+  }
 
   const embed = new EmbedBuilder()
     .setColor(payload.color || 0xf5b301)
@@ -1630,6 +1674,18 @@ async function sendLog(guild, payload) {
   await channel.send({ embeds: [embed] }).catch((error) => {
     console.error("Log gönderilemedi:", error.message);
   });
+}
+
+async function handleDebugTextCommand(message) {
+  const content = message.content.trim().toLowerCase();
+  if (!["!version", "!surum", "!sürüm", "!manager", "!durum"].includes(content)) return false;
+
+  const connection = getVoiceConnection(message.guild.id);
+  const status = connection?.state?.status || "yok";
+  await message.reply(
+    `CREEP Manager ${BOT_PUBLIC_VERSION} (${BOT_VERSION}) aktif.\nLog kanalı: <#${config.adminLogChannelId}>\nSes kanalı: <#${config.voiceChannelId}>\nSes durumu: ${status}`
+  );
+  return true;
 }
 
 async function handleTextFallbackCommand(message) {
