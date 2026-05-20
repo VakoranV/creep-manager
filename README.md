@@ -54,7 +54,7 @@ VOICE_CHANNEL_ID=1482335863567290390
 ADMIN_LOG_CHANNEL_ID=1504547546725617935
 TOURNAMENT_CHANNEL_ID=1506265235701366804
 VALORANT_LINK_CHANNEL_ID=1506370869335953549
-MODERATOR_IDS=382572937187819523,1213669166922334228
+MODERATOR_IDS=382572937187819523,1213669166922334228,905510931709165639
 GUILD_ID=
 ```
 
@@ -64,6 +64,7 @@ Sadece `.env` icindeki `MODERATOR_IDS` listesinde olan kullanicilar botun modera
 
 - `382572937187819523`
 - `1213669166922334228`
+- `905510931709165639`
 
 ## Komutlar
 
@@ -73,11 +74,18 @@ Sadece `.env` icindeki `MODERATOR_IDS` listesinde olan kullanicilar botun modera
 - `/turnuva-ara`
 - `/site-analiz`
 - `/riot-panel`
+- `/riotpanel`
+- `/riot-kurulum`
 - `/riot-bagla`
+- `/riotbagla`
 - `/riot-rank`
+- `/riotrank`
 - `/riot-sil`
+- `/riotsil`
 - `/riot-guncelle`
+- `/riotguncelle`
 - `/riot-roller`
+- `/riotroller`
 - `/ban`
 - `/unban`
 - `/kick`
@@ -159,7 +167,10 @@ Kullanim:
 
 ```text
 /riot-panel
+/riotpanel
+/riot-kurulum
 /riot-bagla riot_id:Oyuncu#TR1
+/riotbagla riot_id:Oyuncu#TR1
 /riot-rank
 /riot-sil
 ```

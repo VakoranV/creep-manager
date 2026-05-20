@@ -34,8 +34,13 @@ const BOT_CREDIT = "Created by VakoranV";
 const BOT_ACTIVITY = `Moderasyon | v${BOT_VERSION} | ${BOT_CREDIT}`;
 const DEFAULT_TOURNAMENT_CHANNEL_ID = "1506265235701366804";
 const DEFAULT_VALORANT_LINK_CHANNEL_ID = "1506370869335953549";
+const DEFAULT_MODERATOR_IDS = [
+  "382572937187819523",
+  "1213669166922334228",
+  "905510931709165639"
+];
 const RIOT_LINK_BUTTON_ID = "riot_oauth_start";
-const VALORANT_PUBLIC_COMMANDS = new Set(["riot-bagla", "riot-rank", "riot-sil"]);
+const VALORANT_PUBLIC_COMMANDS = new Set(["riot-bagla", "riotbagla", "riot-rank", "riotrank", "riot-sil", "riotsil"]);
 const VALORANT_TRANSIENT_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 const VALORANT_TRANSIENT_CODES = new Set([
   "ECONNRESET",
@@ -164,7 +169,7 @@ const config = {
   voiceChannelId: process.env.VOICE_CHANNEL_ID,
   adminLogChannelId: process.env.ADMIN_LOG_CHANNEL_ID,
   guildId: process.env.GUILD_ID || null,
-  moderatorIds: parseCsv(process.env.MODERATOR_IDS),
+  moderatorIds: uniqueStrings([...DEFAULT_MODERATOR_IDS, ...parseCsv(process.env.MODERATOR_IDS)]),
   antiNukeWindowMs: Number(process.env.ANTI_NUKE_WINDOW_MS || 60_000),
   antiNukeBanLimit: Number(process.env.ANTI_NUKE_BAN_LIMIT || 5),
   antiNukeKickLimit: Number(process.env.ANTI_NUKE_KICK_LIMIT || 5),
@@ -464,7 +469,25 @@ const commands = [
     .setDescription("Riot hesap baglama buton panelini kanala gonderir."),
 
   new SlashCommandBuilder()
+    .setName("riotpanel")
+    .setDescription("Riot hesap baglama buton panelini kanala gonderir."),
+
+  new SlashCommandBuilder()
+    .setName("riot-kurulum")
+    .setDescription("Riot hesap baglama panelini kurar veya gunceller."),
+
+  new SlashCommandBuilder()
     .setName("riot-bagla")
+    .setDescription("Gecici olarak Riot ID ile Valorant rank rolunu baglar.")
+    .addStringOption((option) =>
+      option
+        .setName("riot_id")
+        .setDescription("Riot ID ornek: Oyuncu#TR1")
+        .setRequired(true)
+    ),
+
+  new SlashCommandBuilder()
+    .setName("riotbagla")
     .setDescription("Gecici olarak Riot ID ile Valorant rank rolunu baglar.")
     .addStringOption((option) =>
       option
@@ -484,7 +507,21 @@ const commands = [
     ),
 
   new SlashCommandBuilder()
+    .setName("riotrank")
+    .setDescription("Bagli Valorant rank bilgisini gosterir.")
+    .addUserOption((option) =>
+      option
+        .setName("kullanici")
+        .setDescription("Yetkililer baska kullaniciyi sorgulayabilir.")
+        .setRequired(false)
+    ),
+
+  new SlashCommandBuilder()
     .setName("riot-sil")
+    .setDescription("Riot baglantini siler ve Valorant rank rolunu kaldirir."),
+
+  new SlashCommandBuilder()
+    .setName("riotsil")
     .setDescription("Riot baglantini siler ve Valorant rank rolunu kaldirir."),
 
   new SlashCommandBuilder()
@@ -498,7 +535,21 @@ const commands = [
     ),
 
   new SlashCommandBuilder()
+    .setName("riotguncelle")
+    .setDescription("Bagli Riot hesaplarinin rank rollerini gunceller.")
+    .addUserOption((option) =>
+      option
+        .setName("kullanici")
+        .setDescription("Bos kalirsa tum bagli hesaplar guncellenir.")
+        .setRequired(false)
+    ),
+
+  new SlashCommandBuilder()
     .setName("riot-roller")
+    .setDescription("Valorant rank rollerinin bot tarafindan nasil eslestigini gosterir."),
+
+  new SlashCommandBuilder()
+    .setName("riotroller")
     .setDescription("Valorant rank rollerinin bot tarafindan nasil eslestigini gosterir."),
 
   new SlashCommandBuilder()
@@ -652,16 +703,23 @@ async function handleCommand(interaction) {
     case "site-analiz":
       return handleSiteAnalyze(interaction);
     case "riot-panel":
+    case "riotpanel":
+    case "riot-kurulum":
       return handleRiotPanel(interaction);
     case "riot-bagla":
+    case "riotbagla":
       return handleRiotLink(interaction);
     case "riot-rank":
+    case "riotrank":
       return handleRiotRank(interaction);
     case "riot-sil":
+    case "riotsil":
       return handleRiotUnlink(interaction);
     case "riot-guncelle":
+    case "riotguncelle":
       return handleRiotSync(interaction);
     case "riot-roller":
+    case "riotroller":
       return handleRiotRoles(interaction);
     case "ses-yenile":
       return handleVoiceRefresh(interaction);
@@ -698,7 +756,7 @@ async function handleHelp(interaction) {
       },
       {
         name: "Valorant rank",
-        value: "`/riot-panel`, `/riot-bagla`, `/riot-rank`, `/riot-sil`, `/riot-guncelle`, `/riot-roller`"
+        value: "`/riot-panel`, `/riotpanel`, `/riot-kurulum`, `/riot-bagla`, `/riotbagla`, `/riot-rank`, `/riot-sil`, `/riot-guncelle`, `/riot-roller`"
       }
     )
     .setFooter({ text: `v${BOT_VERSION} | ${BOT_CREDIT}` })
@@ -1254,15 +1312,29 @@ async function handleVoiceRefresh(interaction) {
 
 async function registerCommands() {
   if (config.guildId) {
-    const guild = await client.guilds.fetch(config.guildId);
-    await guild.commands.set(commands);
-    console.log(`Slash komutlar ${guild.name} sunucusuna kaydedildi.`);
-    return;
+    try {
+      const guild = await client.guilds.fetch(config.guildId);
+      await guild.commands.set(commands);
+      console.log(`Slash komutlar ${guild.name} sunucusuna kaydedildi. Komut sayisi: ${commands.length}`);
+      return;
+    } catch (error) {
+      console.error(`GUILD_ID ile slash komut kaydi basarisiz (${config.guildId}):`, error.message);
+      console.error("Cache'teki sunuculara kayit deneniyor.");
+    }
   }
 
   for (const guild of client.guilds.cache.values()) {
-    await guild.commands.set(commands);
-    console.log(`Slash komutlar ${guild.name} sunucusuna kaydedildi.`);
+    try {
+      await guild.commands.set(commands);
+      console.log(`Slash komutlar ${guild.name} sunucusuna kaydedildi. Komut sayisi: ${commands.length}`);
+    } catch (error) {
+      console.error(`${guild.name} slash komut kaydi basarisiz:`, error.message);
+      await sendLog(guild, {
+        title: "Slash komut kaydi basarisiz",
+        description: error.message,
+        color: 0xff5c5c
+      });
+    }
   }
 }
 
@@ -2746,6 +2818,10 @@ function parseKeyValueMap(value) {
 function parseBoolean(value, fallback = false) {
   if (value === undefined || value === null || value === "") return fallback;
   return ["1", "true", "yes", "evet", "on"].includes(String(value).toLowerCase().trim());
+}
+
+function uniqueStrings(values) {
+  return [...new Set(values.map((value) => String(value || "").trim()).filter(Boolean))];
 }
 
 function parseCsv(value) {
