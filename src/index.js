@@ -35,7 +35,7 @@ const BOT_ACTIVITY = `Moderasyon | v${BOT_VERSION} | ${BOT_CREDIT}`;
 const DEFAULT_TOURNAMENT_CHANNEL_ID = "1506265235701366804";
 const DEFAULT_VALORANT_LINK_CHANNEL_ID = "1506370869335953549";
 const RIOT_LINK_BUTTON_ID = "riot_oauth_start";
-const VALORANT_PUBLIC_COMMANDS = new Set(["riot-rank", "riot-sil"]);
+const VALORANT_PUBLIC_COMMANDS = new Set(["riot-bagla", "riot-rank", "riot-sil"]);
 const VALORANT_TRANSIENT_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 const VALORANT_TRANSIENT_CODES = new Set([
   "ECONNRESET",
@@ -464,6 +464,16 @@ const commands = [
     .setDescription("Riot hesap baglama buton panelini kanala gonderir."),
 
   new SlashCommandBuilder()
+    .setName("riot-bagla")
+    .setDescription("Gecici olarak Riot ID ile Valorant rank rolunu baglar.")
+    .addStringOption((option) =>
+      option
+        .setName("riot_id")
+        .setDescription("Riot ID ornek: Oyuncu#TR1")
+        .setRequired(true)
+    ),
+
+  new SlashCommandBuilder()
     .setName("riot-rank")
     .setDescription("Bagli Valorant rank bilgisini gosterir.")
     .addUserOption((option) =>
@@ -505,7 +515,6 @@ client.once(Events.ClientReady, async () => {
   await registerCommands();
   await ensureVoiceConnection();
   startLinkServer();
-  await ensureValorantLinkPanel();
   scheduleTournamentWatcher();
   scheduleValorantRankWatcher();
   setInterval(ensureVoiceConnection, 30_000).unref();
@@ -644,6 +653,8 @@ async function handleCommand(interaction) {
       return handleSiteAnalyze(interaction);
     case "riot-panel":
       return handleRiotPanel(interaction);
+    case "riot-bagla":
+      return handleRiotLink(interaction);
     case "riot-rank":
       return handleRiotRank(interaction);
     case "riot-sil":
@@ -687,7 +698,7 @@ async function handleHelp(interaction) {
       },
       {
         name: "Valorant rank",
-        value: "`/riot-panel`, `/riot-rank`, `/riot-sil`, `/riot-guncelle`, `/riot-roller`"
+        value: "`/riot-panel`, `/riot-bagla`, `/riot-rank`, `/riot-sil`, `/riot-guncelle`, `/riot-roller`"
       }
     )
     .setFooter({ text: `v${BOT_VERSION} | ${BOT_CREDIT}` })
@@ -770,8 +781,54 @@ async function handleSiteAnalyze(interaction) {
 }
 
 async function handleRiotPanel(interaction) {
-  await ensureValorantLinkPanel({ forceNew: true, guild: interaction.guild });
-  await interaction.reply({ content: `<#${config.valorantLinkChannelId}> kanalina Riot baglama paneli gonderildi.`, ephemeral: true });
+  const result = await ensureValorantLinkPanel({ guild: interaction.guild });
+  await interaction.reply({
+    content: result?.created
+      ? `<#${config.valorantLinkChannelId}> kanalina Riot baglama paneli gonderildi.`
+      : `<#${config.valorantLinkChannelId}> kanalindaki mevcut Riot paneli guncellendi, yeni mesaj atilmadi.`,
+    ephemeral: true
+  });
+}
+
+async function handleRiotLink(interaction) {
+  assertValorantChannel(interaction);
+  const riotId = interaction.options.getString("riot_id", true);
+  const parsed = parseRiotId(riotId);
+
+  await interaction.deferReply({ ephemeral: true });
+
+  const rankData = await fetchValorantRank(parsed.name, parsed.tag);
+  const roleResult = await applyValorantRankRole(interaction.guild, interaction.user.id, rankData);
+  const valorantDb = getValorantDb();
+
+  valorantDb.users[interaction.user.id] = {
+    discordId: interaction.user.id,
+    riotName: rankData.name || parsed.name,
+    riotTag: rankData.tag || parsed.tag,
+    puuid: rankData.puuid || null,
+    region: config.valorantRegion,
+    platform: config.valorantPlatform,
+    rank: rankData.rank,
+    rankFamily: rankData.rankFamily,
+    rr: rankData.rr,
+    elo: rankData.elo,
+    lastChange: rankData.lastChange,
+    roleId: roleResult.role?.id || null,
+    linkMethod: "manual-riot-id",
+    linkedAt: valorantDb.users[interaction.user.id]?.linkedAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  saveDatabase();
+
+  await interaction.editReply({
+    embeds: [buildValorantRankEmbed(interaction.user, valorantDb.users[interaction.user.id], roleResult)]
+  });
+
+  await logToAdmin(
+    interaction.guild,
+    "Riot hesabi manuel baglandi",
+    `${interaction.user.tag} -> ${rankData.name}#${rankData.tag} | ${rankData.rank} | Rol: ${roleResult.role?.name || "bulunamadi"}`
+  );
 }
 
 async function handleRiotRank(interaction) {
@@ -861,7 +918,14 @@ async function handleRiotRoles(interaction) {
 
 async function handleRiotLinkButton(interaction) {
   assertValorantChannel(interaction);
-  assertRiotOauthConfigured();
+
+  if (!isRiotOauthConfigured()) {
+    await interaction.reply({
+      content: `Riot resmi giris keyleri henuz ayarli degil. Gecici olarak bu kanalda \`/riot-bagla riot_id:Oyuncu#TR1\` komudunu kullan.`,
+      ephemeral: true
+    });
+    return;
+  }
 
   const state = createRiotOAuthState(interaction.guild.id, interaction.user.id);
   const authUrl = buildRiotAuthorizeUrl(state);
@@ -1493,17 +1557,17 @@ function startLinkServer() {
 
 async function ensureValorantLinkPanel(options = {}) {
   const guild = options.guild || client.guilds.cache.first();
-  if (!guild || !config.valorantLinkChannelId) return;
+  if (!guild || !config.valorantLinkChannelId) return { created: false, updated: false };
 
   const channel = await guild.channels.fetch(config.valorantLinkChannelId).catch(() => null);
-  if (!channel || !channel.isTextBased()) return;
+  if (!channel || !channel.isTextBased()) return { created: false, updated: false };
 
   const valorantDb = getValorantDb();
   if (!options.forceNew && valorantDb.panelMessageId) {
     const existing = await channel.messages.fetch(valorantDb.panelMessageId).catch(() => null);
     if (existing) {
       await existing.edit(buildValorantPanelPayload()).catch(() => null);
-      return;
+      return { created: false, updated: true, messageId: existing.id };
     }
   }
 
@@ -1511,16 +1575,19 @@ async function ensureValorantLinkPanel(options = {}) {
   valorantDb.panelMessageId = message.id;
   valorantDb.panelChannelId = channel.id;
   saveDatabase();
+  return { created: true, updated: false, messageId: message.id };
 }
 
 function buildValorantPanelPayload() {
   const embed = new EmbedBuilder()
     .setColor(0xff4655)
     .setTitle("Valorant Rank Rol Sistemi")
-    .setDescription("Riot hesabini resmi Riot girisiyle bagla. Bot rankini okuyup sunucudaki rank rolunu otomatik verir ve duzenli olarak gunceller.")
+    .setDescription("Riot hesabi bagla, bot rankini okuyup sunucudaki rank rolunu otomatik versin. Riot RSO keyleri gelene kadar gecici komutla baglama da acik.")
     .addFields(
       { name: "Rol sistemi", value: "Demir, Bronz, Gumus, Altin, Platin, Elmas, Yucelik, Immortal, Radiant", inline: false },
-      { name: "Guncelleme", value: `${config.valorantCheckIntervalMinutes} dakikada bir`, inline: true }
+      { name: "Guncelleme", value: `${config.valorantCheckIntervalMinutes} dakikada bir`, inline: true },
+      { name: "Gecici komut", value: "`/riot-bagla riot_id:Oyuncu#TR1`", inline: false },
+      { name: "Buton", value: isRiotOauthConfigured() ? "Riot resmi girisi aktif." : "Riot keyler gelince aktif olacak.", inline: false }
     )
     .setFooter({ text: `v${BOT_VERSION} | ${BOT_CREDIT}` })
     .setTimestamp();
@@ -1542,6 +1609,10 @@ function assertRiotOauthConfigured() {
   if (missing.length > 0) {
     throw new Error(`Riot OAuth ayarlari eksik: ${missing.join(", ")}`);
   }
+}
+
+function isRiotOauthConfigured() {
+  return Boolean(config.riotClientId && config.riotClientSecret && config.riotRedirectUri);
 }
 
 function createRiotOAuthState(guildId, discordId) {

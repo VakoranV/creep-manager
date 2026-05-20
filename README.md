@@ -73,6 +73,7 @@ Sadece `.env` icindeki `MODERATOR_IDS` listesinde olan kullanicilar botun modera
 - `/turnuva-ara`
 - `/site-analiz`
 - `/riot-panel`
+- `/riot-bagla`
 - `/riot-rank`
 - `/riot-sil`
 - `/riot-guncelle`
@@ -157,11 +158,21 @@ VALORANT_LINK_CHANNEL_ID=1506370869335953549
 Kullanim:
 
 ```text
+/riot-panel
+/riot-bagla riot_id:Oyuncu#TR1
 /riot-rank
 /riot-sil
 ```
 
-Baglama komutla Riot ID yazdirarak yapilmaz. Bot `1506370869335953549` kanalina butonlu panel gonderir. Uye butona basar, Riot'un resmi giris sayfasina gider ve giristen sonra bot rank rolunu otomatik verir.
+`/riot-panel` komudu paneli sadece bir kere kurar. Panel mesaji zaten varsa yeni mesaj atmaz, mevcut mesaji gunceller.
+
+Riot RSO keyleri gelene kadar gecici baglama komudu aciktir:
+
+```text
+/riot-bagla riot_id:Oyuncu#TR1
+```
+
+Riot keyler geldikten sonra paneldeki buton da calisir. Uye butona basar, Riot'un resmi giris sayfasina gider ve giristen sonra bot rank rolunu otomatik verir.
 
 Riot OAuth icin `.env` ayarlari:
 
