@@ -175,15 +175,23 @@ Kullanim:
 /riot-sil
 ```
 
+Slash komutlar Discord tarafinda gec gelirse metin fallback de var:
+
+```text
+!riotpanel
+!riotbagla Oyuncu#TR1
+```
+
 `/riot-panel` komudu paneli sadece bir kere kurar. Panel mesaji zaten varsa yeni mesaj atmaz, mevcut mesaji gunceller.
 
 Riot RSO keyleri gelene kadar gecici baglama komudu aciktir:
 
 ```text
 /riot-bagla riot_id:Oyuncu#TR1
+!riotbagla Oyuncu#TR1
 ```
 
-Riot keyler geldikten sonra paneldeki buton da calisir. Uye butona basar, Riot'un resmi giris sayfasina gider ve giristen sonra bot rank rolunu otomatik verir.
+Paneldeki `Riot ID ile bagla` butonu Riot key gerektirmez; Discord icinde form acar. Riot keyler geldikten sonra `Riot resmi giris` butonu da calisir. Uye butona basar, Riot'un resmi giris sayfasina gider ve giristen sonra bot rank rolunu otomatik verir.
 
 Riot OAuth icin `.env` ayarlari:
 

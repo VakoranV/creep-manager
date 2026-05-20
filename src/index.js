@@ -16,9 +16,12 @@ const {
   EmbedBuilder,
   Events,
   GatewayIntentBits,
+  ModalBuilder,
   Partials,
   PermissionFlagsBits,
-  SlashCommandBuilder
+  SlashCommandBuilder,
+  TextInputBuilder,
+  TextInputStyle
 } = require("discord.js");
 const {
   entersState,
@@ -40,6 +43,9 @@ const DEFAULT_MODERATOR_IDS = [
   "905510931709165639"
 ];
 const RIOT_LINK_BUTTON_ID = "riot_oauth_start";
+const RIOT_MANUAL_BUTTON_ID = "riot_manual_start";
+const RIOT_MANUAL_MODAL_ID = "riot_manual_modal";
+const RIOT_MANUAL_INPUT_ID = "riot_id";
 const VALORANT_PUBLIC_COMMANDS = new Set(["riot-bagla", "riotbagla", "riot-rank", "riotrank", "riot-sil", "riotsil"]);
 const VALORANT_TRANSIENT_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 const VALORANT_TRANSIENT_CODES = new Set([
@@ -577,10 +583,29 @@ client.on("interactionCreate", async (interaction) => {
     try {
       if (interaction.customId === RIOT_LINK_BUTTON_ID) {
         await handleRiotLinkButton(interaction);
+      } else if (interaction.customId === RIOT_MANUAL_BUTTON_ID) {
+        await handleRiotManualButton(interaction);
       }
     } catch (error) {
       console.error(error);
       const payload = { content: `Riot baglanti hatasi: ${error.message}`, ephemeral: true };
+      if (interaction.deferred || interaction.replied) {
+        await interaction.editReply(payload);
+      } else {
+        await interaction.reply(payload);
+      }
+    }
+    return;
+  }
+
+  if (interaction.isModalSubmit()) {
+    try {
+      if (interaction.customId === RIOT_MANUAL_MODAL_ID) {
+        await handleRiotManualModal(interaction);
+      }
+    } catch (error) {
+      console.error(error);
+      const payload = { content: `Riot baglama hatasi: ${error.message}`, ephemeral: true };
       if (interaction.deferred || interaction.replied) {
         await interaction.editReply(payload);
       } else {
@@ -616,6 +641,7 @@ client.on("interactionCreate", async (interaction) => {
 
 client.on("messageCreate", async (message) => {
   if (!message.guild || message.author.bot) return;
+  if (await handleTextFallbackCommand(message)) return;
   await watchSpam(message);
 });
 
@@ -851,41 +877,17 @@ async function handleRiotPanel(interaction) {
 async function handleRiotLink(interaction) {
   assertValorantChannel(interaction);
   const riotId = interaction.options.getString("riot_id", true);
-  const parsed = parseRiotId(riotId);
-
   await interaction.deferReply({ ephemeral: true });
-
-  const rankData = await fetchValorantRank(parsed.name, parsed.tag);
-  const roleResult = await applyValorantRankRole(interaction.guild, interaction.user.id, rankData);
-  const valorantDb = getValorantDb();
-
-  valorantDb.users[interaction.user.id] = {
-    discordId: interaction.user.id,
-    riotName: rankData.name || parsed.name,
-    riotTag: rankData.tag || parsed.tag,
-    puuid: rankData.puuid || null,
-    region: config.valorantRegion,
-    platform: config.valorantPlatform,
-    rank: rankData.rank,
-    rankFamily: rankData.rankFamily,
-    rr: rankData.rr,
-    elo: rankData.elo,
-    lastChange: rankData.lastChange,
-    roleId: roleResult.role?.id || null,
-    linkMethod: "manual-riot-id",
-    linkedAt: valorantDb.users[interaction.user.id]?.linkedAt || new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  };
-  saveDatabase();
+  const { record, roleResult } = await linkRiotIdToDiscord(interaction.guild, interaction.user, riotId, "manual-slash");
 
   await interaction.editReply({
-    embeds: [buildValorantRankEmbed(interaction.user, valorantDb.users[interaction.user.id], roleResult)]
+    embeds: [buildValorantRankEmbed(interaction.user, record, roleResult)]
   });
 
   await logToAdmin(
     interaction.guild,
     "Riot hesabi manuel baglandi",
-    `${interaction.user.tag} -> ${rankData.name}#${rankData.tag} | ${rankData.rank} | Rol: ${roleResult.role?.name || "bulunamadi"}`
+    `${interaction.user.tag} -> ${record.riotName}#${record.riotTag} | ${record.rank} | Rol: ${roleResult.role?.name || "bulunamadi"}`
   );
 }
 
@@ -972,6 +974,43 @@ async function handleRiotRoles(interaction) {
     .setTimestamp();
 
   await interaction.reply({ embeds: [embed], ephemeral: true });
+}
+
+async function handleRiotManualButton(interaction) {
+  assertValorantChannel(interaction);
+
+  const modal = new ModalBuilder()
+    .setCustomId(RIOT_MANUAL_MODAL_ID)
+    .setTitle("Valorant Riot ID Bagla");
+  const riotInput = new TextInputBuilder()
+    .setCustomId(RIOT_MANUAL_INPUT_ID)
+    .setLabel("Riot ID")
+    .setPlaceholder("Oyuncu#TR1")
+    .setStyle(TextInputStyle.Short)
+    .setMinLength(3)
+    .setMaxLength(45)
+    .setRequired(true);
+
+  modal.addComponents(new ActionRowBuilder().addComponents(riotInput));
+  await interaction.showModal(modal);
+}
+
+async function handleRiotManualModal(interaction) {
+  assertValorantChannel(interaction);
+  const riotId = interaction.fields.getTextInputValue(RIOT_MANUAL_INPUT_ID);
+  await interaction.deferReply({ ephemeral: true });
+
+  const { record, roleResult } = await linkRiotIdToDiscord(interaction.guild, interaction.user, riotId, "manual-modal");
+
+  await interaction.editReply({
+    embeds: [buildValorantRankEmbed(interaction.user, record, roleResult)]
+  });
+
+  await logToAdmin(
+    interaction.guild,
+    "Riot hesabi panelden baglandi",
+    `${interaction.user.tag} -> ${record.riotName}#${record.riotTag} | ${record.rank} | Rol: ${roleResult.role?.name || "bulunamadi"}`
+  );
 }
 
 async function handleRiotLinkButton(interaction) {
@@ -1593,6 +1632,87 @@ async function sendLog(guild, payload) {
   });
 }
 
+async function handleTextFallbackCommand(message) {
+  const content = message.content.trim();
+  if (!content.startsWith("!")) return false;
+
+  const [rawCommand, ...args] = content.slice(1).trim().split(/\s+/);
+  const command = normalizeRankKey(rawCommand);
+  if (!command) return false;
+
+  try {
+    if (["riotpanel", "riotkurulum"].includes(command)) {
+      if (!isAuthorized(message.author.id)) {
+        await message.reply("Bu panel kurulum komutunu kullanma yetkin yok.");
+        return true;
+      }
+
+      const result = await ensureValorantLinkPanel({ guild: message.guild });
+      await message.reply(
+        result.created
+          ? `<#${config.valorantLinkChannelId}> kanalina Riot paneli kuruldu.`
+          : `<#${config.valorantLinkChannelId}> kanalindaki mevcut Riot paneli guncellendi.`
+      );
+      return true;
+    }
+
+    if (["riotbagla", "riotlink"].includes(command)) {
+      if (message.channelId !== config.valorantLinkChannelId) {
+        await message.reply(`Bu komut sadece <#${config.valorantLinkChannelId}> kanalinda kullanilir.`);
+        return true;
+      }
+
+      const riotId = args.join(" ");
+      if (!riotId) {
+        await message.reply("Kullanim: `!riotbagla Oyuncu#TR1`");
+        return true;
+      }
+
+      const statusMessage = await message.reply("Riot hesabin kontrol ediliyor, rank rolu verilecek...");
+      const { record, roleResult } = await linkRiotIdToDiscord(message.guild, message.author, riotId, "manual-text");
+      await statusMessage.edit({
+        content: "Riot hesabin baglandi.",
+        embeds: [buildValorantRankEmbed(message.author, record, roleResult)]
+      });
+      return true;
+    }
+  } catch (error) {
+    console.error("Text fallback command hatasi:", error);
+    await message.reply(`Komut hatasi: ${error.message}`).catch(() => null);
+    return true;
+  }
+
+  return false;
+}
+
+async function linkRiotIdToDiscord(guild, user, riotId, method) {
+  const parsed = parseRiotId(riotId);
+  const rankData = await fetchValorantRank(parsed.name, parsed.tag);
+  const roleResult = await applyValorantRankRole(guild, user.id, rankData);
+  const valorantDb = getValorantDb();
+  const record = {
+    discordId: user.id,
+    riotName: rankData.name || parsed.name,
+    riotTag: rankData.tag || parsed.tag,
+    puuid: rankData.puuid || null,
+    region: config.valorantRegion,
+    platform: config.valorantPlatform,
+    rank: rankData.rank,
+    rankFamily: rankData.rankFamily,
+    rr: rankData.rr,
+    elo: rankData.elo,
+    lastChange: rankData.lastChange,
+    roleId: roleResult.role?.id || null,
+    linkMethod: method,
+    linkedAt: valorantDb.users[user.id]?.linkedAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+
+  valorantDb.users[user.id] = record;
+  saveDatabase();
+  return { record, roleResult, rankData };
+}
+
 function startLinkServer() {
   if (linkServer || !config.riotRedirectUri) return;
 
@@ -1663,11 +1783,16 @@ function buildValorantPanelPayload() {
     )
     .setFooter({ text: `v${BOT_VERSION} | ${BOT_CREDIT}` })
     .setTimestamp();
-  const button = new ButtonBuilder()
+  const manualButton = new ButtonBuilder()
+    .setCustomId(RIOT_MANUAL_BUTTON_ID)
+    .setLabel("Riot ID ile bagla")
+    .setStyle(ButtonStyle.Success);
+  const oauthButton = new ButtonBuilder()
     .setCustomId(RIOT_LINK_BUTTON_ID)
-    .setLabel("Riot hesabini bagla")
-    .setStyle(ButtonStyle.Primary);
-  const row = new ActionRowBuilder().addComponents(button);
+    .setLabel("Riot resmi giris")
+    .setStyle(ButtonStyle.Primary)
+    .setDisabled(!isRiotOauthConfigured());
+  const row = new ActionRowBuilder().addComponents(manualButton, oauthButton);
 
   return { embeds: [embed], components: [row] };
 }
