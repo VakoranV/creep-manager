@@ -7,7 +7,7 @@ Bu kurulum senin verdigin Windows VDS icin uygundur. RDP portu acik oldugu icin 
 Windows'ta `Win + R` yap:
 
 ```text
-mstsc /v:45.147.47.211
+mstsc /v:SUNUCU_ADRESI
 ```
 
 Kullanici adi olarak VDS kullanicini gir. Sifreyi yazip masaustune gir.
